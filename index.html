@@ -219,6 +219,9 @@ label.ck{display:flex!important;align-items:center;gap:6px;font-size:14px!import
 label.ck input{width:20px;height:20px;accent-color:var(--turf)}
 fieldset.risks .hint{flex-basis:100%}
 fieldset.risks .hint:empty{display:none}
+fieldset.work{border:1px solid var(--line);border-radius:8px;padding:6px 10px 10px;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+fieldset.work legend{font-size:12px;color:var(--muted);padding:0 4px}
+fieldset.work .hint{grid-column:1 / -1}
 .msg:empty{display:none}
 .res>summary{grid-template-columns:1.6em 28px minmax(0,1fr) 1em}
 .res .sc{grid-column:2 / -1;text-align:left;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
@@ -267,7 +270,8 @@ td input.bad{border-color:var(--mark)}
         <summary>JSONを貼り付けて読み込む</summary>
         <div class="inner">
           <p class="hint">Claude とのチャットに出馬表の画像を送り、下の「AIへの依頼文をコピー」で写した文を一緒に貼ると、この形式のJSONが作れます。返ってきた内容をそのまま貼り付けて「読み込む」を押してください。</p>
-          <div class="row"><button class="btn" id="io-prompt" type="button">AIへの依頼文をコピー</button></div>
+          <p class="hint">調教は、出馬表を読み込んだあとに「調教の依頼文をコピー」で調教タイムや厩舎談話の画像を読み取ってもらい、同じ欄に貼って「読み込む」を押すと、今のレースの各馬に追加されます。</p>
+          <div class="row"><button class="btn" id="io-prompt" type="button">AIへの依頼文をコピー</button><button class="btn" id="io-train-prompt" type="button">調教の依頼文をコピー</button></div>
           <label class="field"><span class="lab">JSON</span>
           <textarea id="io-text" rows="8" spellcheck="false" placeholder='{"venue":"東京","surface":"芝","distance":1800,"going":"良","horses":[{"no":1,"name":"馬名","jockey":"C.ルメール","sire":"キズナ","ability":"B","odds":5.4}]}'></textarea></label>
           <div class="row">
@@ -370,7 +374,7 @@ const STAGE=['開幕週','中盤','後半'];
 const ABILITY={S:95,A:80,B:62,C:45,D:28};
 const ABILITY_LABEL={S:'S 抜けている',A:'A 上位',B:'B 互角',C:'C やや劣る',D:'D 劣る'};
 const TRAINING={S:95,A:78,B:60,C:42,D:25};
-const TRAINING_LABEL={'':'未入力(中立)',S:'S 絶好',A:'A 好調',B:'B 平行線',C:'C 物足りない',D:'D 不安'};
+const TRAINING_LABEL={'':'自動(追い切りから)',S:'S 絶好',A:'A 好調',B:'B 平行線',C:'C 物足りない',D:'D 不安'};
 const STYLES=['逃げ','先行','差し','追込'];
 const PACE_LABEL=['スロー','ミドル','ハイ'];
 const STYLE_FIT={'逃げ':[80,55,30],'先行':[75,65,45],'差し':[50,60,75],'追込':[30,45,70]};
@@ -564,6 +568,16 @@ const SAMPLE={name:'サンプル 東京11R(架空)',venue:'東京',surface:'芝'
 
 /* ===================== v2 追加の定数 ===================== */
 const TRAINING_ADJ={S:5,A:2.5,B:0,C:-3,D:-6};
+/* 追い切り(調教)の中身から評価を出す。時計の目安はおおまかな値 */
+const WORK_COURSES=['坂路','CW','南W','芝','ポリ','ダート'];
+const WORK_EFFORT=['馬なり','強め','一杯'];
+const WORK_PARTNER=['先着','同入','遅れ','単走'];
+const WORK_TREND=['上昇','平行','下降'];
+const WORK_KEYS=['course','time','furlongs','last1f','effort','partner','trend'];
+/* ラスト1F(秒): [とても良い, 良い, 普通, 物足りない] まで。これより遅いと不安 */
+const WORK_L1={'坂路':[12.0,12.4,12.8,13.3],'CW':[11.3,11.7,12.1,12.5],'南W':[11.3,11.7,12.1,12.5],'芝':[11.2,11.6,12.0,12.4],'ポリ':[11.3,11.7,12.1,12.5],'ダート':[11.8,12.2,12.6,13.0],'':[11.5,11.9,12.3,12.8]};
+/* 全体時計の1Fあたり(秒): [これより速いと好時計, これより遅いと遅め] */
+const WORK_AVG={'坂路':[13.0,13.8],'CW':[13.1,13.8],'南W':[13.1,13.8],'芝':[12.9,13.6],'ポリ':[13.0,13.7],'ダート':[13.3,14.0],'':[13.1,13.8]};
 const GRADES=['','G1連対','G1掲示板','重賞連対'];
 const GRADE_LABEL={'':'なし','G1連対':'G1連対あり','G1掲示板':'G1掲示板あり','重賞連対':'重賞連対あり'};
 const GRADE_BONUS={'G1連対':6,'G1掲示板':3,'重賞連対':2};
@@ -579,7 +593,8 @@ const TEMP=11;
 /* ===================== 状態 ===================== */
 const LS_KEY='teiseki-v1';
 const clone=o=>JSON.parse(JSON.stringify(o));
-function blankHorse(no){return {no,scratched:false,name:'',jockey:'',sire:'',damsire:'',ability:'B',training:'',style:'',grade:'',risks:[],odds:'',finish:'',flags:'',comment:''}}
+function blankHorse(no){return {no,scratched:false,name:'',jockey:'',sire:'',damsire:'',ability:'B',training:'',work:blankWork(),style:'',grade:'',risks:[],odds:'',finish:'',flags:'',comment:''}}
+function blankWork(){return {course:'',time:'',furlongs:'',last1f:'',effort:'',partner:'',trend:''}}
 function freshState(){
   return {v:2,race:{name:SAMPLE.name,venue:SAMPLE.venue,surface:SAMPLE.surface,distance:SAMPLE.distance,layout:'',going:0,stage:1,pace:'auto',trackBias:'',flowBias:''},
     horses:SAMPLE.horses.map((h,i)=>Object.assign(blankHorse(i+1),clone(h))),weights:clone(DEF_W),jockeys:clone(DEFAULT_JOCKEYS),gateOv:{},sample:true};
@@ -654,6 +669,66 @@ function riskList(v){return (Array.isArray(v)?v:String(v??'').split(/[,、，]/)
 function autoRisks(h){const fl=flagList(h.flags);return RISKS.filter(k=>fl.some(f=>RISK_KW[k].test(f)&&!/克服|経験済|問題な|苦にしない|慣れ/.test(f)))}
 function riskOf(h){const s=new Set(riskList(h.risks));autoRisks(h).forEach(k=>s.add(k));return RISKS.filter(k=>s.has(k))}
 
+/* 追い切り */
+/* 秒数。「1:20.5」「6F 81.2」「81秒2」なども読む。読めなければ NaN */
+function parseSec(v){
+  if(typeof v==='number')return isFinite(v)?v:NaN;
+  let t=nfkc(v).replace(/\s/g,'').replace(/\d[F]/i,'').replace(/秒/,'.').replace(/\.$/,'');
+  const m=/^(\d+):(\d+(?:\.\d+)?)$/.exec(t);if(m)return +m[1]*60+ +m[2];
+  return toNum(t);
+}
+function normWork(w){
+  const o=blankWork();if(!isObj(w))return o;
+  const c=nfkc(w.course??w['コース']??'').toUpperCase();
+  o.course=WORK_COURSES.includes(c)?c:/坂/.test(c)?'坂路':(/南|美浦/.test(c)&&/W|ウッド/.test(c))?'南W':/CW|ウッド|W/.test(c)?'CW':/ポリ|^P$/.test(c)?'ポリ':/芝/.test(c)?'芝':/ダ/.test(c)?'ダート':'';
+  const str=x=>x==null?'':nfkc(x).trim();
+  o.time=str(w.time??w['全体時計']);o.last1f=str(w.last1f??w['ラスト1F']);
+  const f=toInt(w.furlongs??w['ハロン']);o.furlongs=f>=3&&f<=8?String(f):'';
+  const e=str(w.effort??w['強さ']);o.effort=WORK_EFFORT.includes(e)?e:/一杯|いっぱい|追って/.test(e)?'一杯':/強|仕掛/.test(e)?'強め':/なり|軽め|流/.test(e)?'馬なり':'';
+  const p=str(w.partner??w['併せ']);o.partner=WORK_PARTNER.includes(p)?p:/先着/.test(p)?'先着':/同入|併入/.test(p)?'同入':/遅れ/.test(p)?'遅れ':/単走/.test(p)?'単走':'';
+  const t=str(w.trend??w['前走比']);o.trend=WORK_TREND.includes(t)?t:/上昇|良化|上向|以上/.test(t)?'上昇':/下降|落ち|下向/.test(t)?'下降':/平行|変わ|維持|同程度/.test(t)?'平行':'';
+  return o;
+}
+/* 追い切りの中身を点数にして S〜D に。何も入っていなければ null */
+function workEval(w){
+  if(!isObj(w))return null;
+  const why=[];let pts=0,tp=0,timed=false,any=false;
+  const L=parseSec(w.last1f);
+  if(L>=10&&L<=15){
+    const t=WORK_L1[w.course]||WORK_L1[''],p=L<=t[0]?2:L<=t[1]?1:L<=t[2]?0:L<=t[3]?-1:-2;
+    tp+=p;timed=any=true;why.push(`ラスト1F ${L.toFixed(1)}${p>=2?'は抜群':p>0?'は好時計':p<0?'は物足りない':''}`);
+  }
+  const T=parseSec(w.time);
+  if(T>=30&&T<=120){
+    const f=toInt(w.furlongs)||(w.course==='坂路'?4:clamp(Math.round(T/13.3),3,8));
+    const a=WORK_AVG[w.course]||WORK_AVG[''],avg=T/f,p=avg<=a[0]?1:avg>=a[1]?-1:0;
+    tp+=p;timed=any=true;why.push(`${f}F ${T.toFixed(1)}${p>0?'は速い':p<0?'は遅め':''}`);
+  }
+  pts+=tp;
+  if(w.effort==='馬なり'&&tp>0){pts+=1;why.push('馬なりで好時計')}
+  else if(w.effort==='一杯'&&timed&&tp<=0){pts-=1;why.push('一杯に追って平凡な時計')}
+  if(w.partner==='先着'){pts+=1;any=true;why.push('併せ馬に先着')}
+  else if(w.partner==='遅れ'){pts-=1;any=true;why.push('併せ馬に遅れ')}
+  else if(w.partner==='同入'){any=true;why.push('併せ馬と同入')}
+  if(w.trend==='上昇'){pts+=1;any=true;why.push('前走時より良化')}
+  else if(w.trend==='下降'){pts-=1;any=true;why.push('前走時より落ちる')}
+  else if(w.trend==='平行'){any=true;why.push('前走時と平行線')}
+  if(!any)return null;
+  return {rank:pts>=4?'S':pts>=2?'A':pts>=-1?'B':pts>=-3?'C':'D',pts,why};
+}
+/* 手で選んだ評価があればそれを、なければ追い切りからの自動評価を使う */
+function trainingOf(h){
+  const ev=workEval(h.work);
+  if(TRAINING[h.training]!=null)return {rank:h.training,auto:false,ev};
+  return ev?{rank:ev.rank,auto:true,ev}:{rank:'',auto:false,ev:null};
+}
+function workHint(h){
+  const ev=workEval(h.work);
+  if(!ev)return 'コース・時計・併せ馬などを入れると、調教評価を自動で出します。';
+  return `追い切りからの判定: ${TRAINING_LABEL[ev.rank]}(${ev.why.join('・')})`+(TRAINING[h.training]!=null?`。手で選んだ「${TRAINING_LABEL[h.training]}」を優先しています`:'');
+}
+function hasWork(w){return isObj(w)&&WORK_KEYS.some(k=>String(w[k]??'').trim())}
+
 /* 1頭分のデータを整える(保存データ・JSON 共通) */
 function normHorse(h){
   if(typeof h==='string')h={name:h};
@@ -662,7 +737,7 @@ function normHorse(h){
   return {no:toInt(h.no??h.number??h.umaban??h['馬番']),
     scratched:h.scratched===true||h.scratched==='true'||/取消|除外|取り消し/.test(nfkc(h.status)),
     name:String(h.name??''),jockey:String(h.jockey??''),sire:String(h.sire??''),damsire:String(h.damsire??''),
-    ability:ABILITY[ab]!=null?ab:'B',training:TRAINING[tr]!=null?tr:'',
+    ability:ABILITY[ab]!=null?ab:'B',training:TRAINING[tr]!=null?tr:'',work:normWork(h.work??h['追い切り']),
     style:STYLES.includes(st)?st:(STYLES.find(s=>st.includes(s))||''),
     grade:parseGrade(h.grade),risks:riskList(h.risks),
     odds:h.odds==null?'':String(h.odds),finish:h.finish==null?'':String(h.finish),
@@ -845,12 +920,15 @@ function compute(){
     /* 騎手・血統と枠は合わせて ±6(標準) までにして、能力1段階(15点)を逆転させない */
     const cap2=6*Math.max(W.jockey,W.blood,W.gate,0),JBG=clamp(JB+G,-cap2,cap2),cappedJBG=Math.abs(JB+G)>cap2+1e-9;
     const P=(x.ps-55)*0.1*W.pace;
-    const T=(TRAINING_ADJ[h.training]??0)*W.training;
+    const tr=trainingOf(h);x.tr=tr;
+    const T=(TRAINING_ADJ[tr.rank]??0)*W.training;
+    /* 調教も能力を逆転させない材料。騎手・血統・枠と合わせて ±7(標準) まで */
+    const cap3=7*Math.max(W.jockey,W.blood,W.gate,W.training,0),JBGT=clamp(JBG+T,-cap3,cap3),cappedT=Math.abs(JBG+T)>cap3+1e-9;
     const GB=GRADE_BONUS[h.grade]||0;
     let R=risks.reduce((a,k)=>a+RISK_PEN[k],0);if(g1)R*=0.5;
     x.risks=risks;x.thin=thin;x.A=A;
-    x.parts={base,jRaw,bRaw,JB,capped:Math.abs(jRaw+bRaw)>cap+1e-9,G,JBG,cappedJBG,P,T,GB,R};
-    x.total=base+JBG+P+T+GB-R;
+    x.parts={base,jRaw,bRaw,JB,capped:Math.abs(jRaw+bRaw)>cap+1e-9,G,JBG,cappedJBG,P,T,JBGT,cappedT,GB,R};
+    x.total=base+JBGT+P+GB-R;
     x.good=(GB>0)+(x.gs>=68)+(h.style&&x.ps>=70?1:0)+(x.bs!=null&&x.bs>=78?1:0);
   });
   /* 勝率 */
@@ -939,7 +1017,8 @@ const OPEN=new Set();
 function horseSub(h){
   const o=parseOdds(h.odds);
   const rs=riskOf(h);
-  return [h.scratched?'取消':'',h.jockey||'騎手未入力',`評価${h.ability||'B'}`,o?`${o}倍`:'',h.grade||'',rs.length?'⚠'+rs.join('・'):''].filter(Boolean).join(' ・ ');
+  const tr=trainingOf(h);
+  return [h.scratched?'取消':'',h.jockey||'騎手未入力',`評価${h.ability||'B'}`,tr.rank?`調教${tr.rank}${tr.auto?'(自動)':''}`:'',o?`${o}倍`:'',h.grade||'',rs.length?'⚠'+rs.join('・'):''].filter(Boolean).join(' ・ ');
 }
 function updHorseSummary(i){
   const h=S.horses[i];if(!h)return;
@@ -947,6 +1026,7 @@ function updHorseSummary(i){
   if(nm)nm.textContent=h.name||'(馬名未入力)';
   if(sb)sb.textContent=horseSub(h);
   const card=document.querySelector(`.horse[data-i="${i}"]`);if(card)card.classList.toggle('scr',!!h.scratched);
+  const ht=document.getElementById('ht'+i);if(ht)ht.textContent=workHint(h);
   const ha=document.getElementById('ha'+i);if(ha){const rs=riskList(h.risks),au=autoRisks(h).filter(k=>!rs.includes(k));ha.textContent=au.length?'気になる点から自動で読み取り: '+au.join('・'):''}
 }
 function renderHorses(){
@@ -956,6 +1036,7 @@ function renderHorses(){
   $('#add-horse').disabled=n>=18;
   $('#horse-list').innerHTML=S.horses.map((h,i)=>{
     const g=gateOf(h.no-1,nReg),rs=riskList(h.risks),auto=autoRisks(h).filter(k=>!rs.includes(k));
+    if(!isObj(h.work))h.work=blankWork();const w=h.work;
     return `
    <details class="horse ${h.scratched?'scr':''}" data-i="${i}" ${OPEN.has(i)?'open':''}>
     <summary><span class="g g${g}" title="${g}枠">${h.no}</span>
@@ -970,6 +1051,16 @@ function renderHorses(){
       <label>父<input id="h${i}-sire" data-k="sire" list="dl-sire" value="${esc(h.sire)}" placeholder="種牡馬"></label>
       <label>母父<input id="h${i}-damsire" data-k="damsire" list="dl-sire" value="${esc(h.damsire)}" placeholder="任意"></label>
       <label>調教評価<select id="h${i}-training" data-k="training">${Object.keys(TRAINING_LABEL).map(k=>`<option value="${k}" ${k===(h.training||'')?'selected':''}>${TRAINING_LABEL[k]}</option>`).join('')}</select></label>
+      <fieldset class="wide work"><legend>最終追い切り(画像から読み取った内容)</legend>
+        <label>コース<select id="h${i}-w-course" data-wk="course"><option value="">未入力</option>${WORK_COURSES.map(k=>`<option value="${k}" ${k===w.course?'selected':''}>${k}</option>`).join('')}</select></label>
+        <label>併せ馬<select id="h${i}-w-partner" data-wk="partner"><option value="">未入力</option>${WORK_PARTNER.map(k=>`<option value="${k}" ${k===w.partner?'selected':''}>${k}</option>`).join('')}</select></label>
+        <label>全体時計(秒)<input id="h${i}-w-time" data-wk="time" inputmode="decimal" value="${esc(w.time)}" placeholder="例: 52.3"></label>
+        <label>ハロン数<select id="h${i}-w-furlongs" data-wk="furlongs"><option value="">自動</option>${[3,4,5,6,7,8].map(k=>`<option value="${k}" ${String(k)===w.furlongs?'selected':''}>${k}F</option>`).join('')}</select></label>
+        <label>ラスト1F(秒)<input id="h${i}-w-last1f" data-wk="last1f" inputmode="decimal" value="${esc(w.last1f)}" placeholder="例: 12.1"></label>
+        <label>強さ<select id="h${i}-w-effort" data-wk="effort"><option value="">未入力</option>${WORK_EFFORT.map(k=>`<option value="${k}" ${k===w.effort?'selected':''}>${k}</option>`).join('')}</select></label>
+        <label class="wide">前走時の追い切りと比べて<select id="h${i}-w-trend" data-wk="trend"><option value="">未入力</option>${WORK_TREND.map(k=>`<option value="${k}" ${k===w.trend?'selected':''}>${k}</option>`).join('')}</select></label>
+        <span class="hint" id="ht${i}">${esc(workHint(h))}</span>
+      </fieldset>
       <label>実績<select id="h${i}-grade" data-k="grade">${GRADES.map(k=>`<option value="${k}" ${k===(h.grade||'')?'selected':''}>${GRADE_LABEL[k]}</option>`).join('')}</select></label>
       <label>脚質<select id="h${i}-style" data-k="style"><option value="">未入力</option>${STYLES.map(s=>`<option value="${s}" ${s===h.style?'selected':''}>${s}</option>`).join('')}</select></label>
       <label>単勝オッズ<input id="h${i}-odds" data-k="odds" inputmode="decimal" value="${esc(h.odds)}" placeholder="任意"></label>
@@ -977,7 +1068,7 @@ function renderHorses(){
         <span class="hint" id="ha${i}">${auto.length?`気になる点から自動で読み取り: ${esc(auto.join('・'))}`:''}</span></fieldset>
       <label>着順(結果・任意)<input id="h${i}-finish" data-k="finish" inputmode="numeric" value="${esc(h.finish)}" placeholder="レース後に入力"></label>
       <label>気になる点(カンマ区切り)<input id="h${i}-flags" data-k="flags" value="${esc(flagsText(h.flags))}" placeholder="例: キャリア3戦"></label>
-      <label class="wide">調教・厩舎メモ(参考)<input id="h${i}-comment" data-k="comment" value="${esc(h.comment)}" placeholder="任意"></label>
+      <label class="wide">厩舎談話・調教メモ(参考)<input id="h${i}-comment" data-k="comment" value="${esc(h.comment)}" placeholder="任意"></label>
     </div>
     <div class="h-flags" id="hf${i}"></div>
     <p class="msg err" id="hm${i}" role="status"></p>
@@ -1032,6 +1123,11 @@ function renderWeights(){
 /* ===================== 描画: 予想 ===================== */
 const RES_OPEN=new Set();
 const sg=v=>(v>=0?'+':'−')+Math.abs(v).toFixed(1);
+function trainText(tr){
+  if(!tr||!tr.rank)return '未入力(中立)';
+  if(tr.auto)return `追い切りから自動で ${TRAINING_LABEL[tr.rank]}(${tr.ev.why.join('・')})`;
+  return `${TRAINING_LABEL[tr.rank]}(手で選んだ評価)`+(tr.ev&&tr.ev.rank!==tr.rank?`。追い切りからの判定は ${tr.ev.rank}`:'');
+}
 function renderResults(){
   const r=S.race;const res=compute();const {rows,L,pi}=res;
   const pc=pi.c;
@@ -1054,7 +1150,7 @@ function renderResults(){
     if(x.home)tags.push({t:`${r.venue}巧者の騎手`,k:'good'});
     if(x.bs!=null&&x.bs>=78)tags.push({t:'血統適性◎',k:'good'});else if(x.bs!=null&&x.bs<=40)tags.push({t:'血統面に不安',k:'bad'});
     if(x.gs>=68)tags.push({t:'枠順有利',k:'good'});else if(x.gs<=35)tags.push({t:'枠順不利',k:'bad'});
-    if(x.h.training==='S')tags.push({t:'調教◎',k:'good'});else if(x.h.training==='C'||x.h.training==='D')tags.push({t:'調教△',k:'bad'});
+    {const tk=x.tr.rank;if(tk==='S')tags.push({t:'調教◎',k:'good'});else if(tk==='A')tags.push({t:'調教○',k:'good'});else if(tk==='C'||tk==='D')tags.push({t:'調教△',k:'bad'})}
     if(x.h.style&&x.ps>=70)tags.push({t:`展開◎(${x.h.style})`,k:'good'});else if(x.h.style&&x.ps<=35)tags.push({t:`展開△(${x.h.style})`,k:'bad'});
     x.risks.forEach(k=>tags.push({t:'⚠ '+k,k:'bad'}));
     flagList(x.h.flags).filter(f=>!x.risks.some(k=>RISK_KW[k].test(f))).forEach(f=>tags.push({t:'⚠ '+f,k:'bad'}));
@@ -1080,7 +1176,8 @@ function renderResults(){
       <div class="ln"><span>枠順</span><span class="mono">${sg(P.G)}</span><span>${x.gate}枠 ・ 枠番成績 ${x.rate}%${x.h.style==='追込'?' ・ 追込のため影響は半分':''}</span></div>
       ${P.cappedJBG?`<div class="ln"><span></span><span class="mono">${sg(P.JBG)}</span><span>騎手・血統・枠の合計は上限で止めています</span></div>`:''}
       <div class="ln"><span>展開</span><span class="mono">${sg(P.P)}</span><span>${x.h.style?`${esc(x.h.style)} × ${PACE_LABEL[pi.p]}ペース${r.flowBias&&r.flowBias!=='フラット'?' ・ 当日'+r.flowBias:''}`:'脚質未入力(中立)'}</span></div>
-      <div class="ln"><span>調教</span><span class="mono">${sg(P.T)}</span><span>${TRAINING_LABEL[x.h.training||'']}</span></div>
+      <div class="ln"><span>調教</span><span class="mono">${sg(P.T)}</span><span>${esc(trainText(x.tr))}</span></div>
+      ${P.cappedT?`<div class="ln"><span></span><span class="mono">${sg(P.JBGT)}</span><span>騎手・血統・枠・調教の合計は上限で止めています(能力差を逆転させないため)</span></div>`:''}
       ${P.GB?`<div class="ln"><span>実績</span><span class="mono">${sg(P.GB)}</span><span>${esc(x.h.grade)}${x.h.grade==='G1連対'?'(枠と不安要素の減点を半分に)':''}</span></div>`:''}
       ${P.R?`<div class="ln"><span>不安</span><span class="mono">${sg(-P.R)}</span><span>${esc(x.risks.join('・'))}${x.risks.length>=2?'(2つ以上のため◎にはしません)':''}</span></div>`:''}
       ${x.h.comment?`<div class="cmt">${esc(x.h.comment)}</div>`:''}
@@ -1161,13 +1258,20 @@ $('#course-body').addEventListener('click',e=>{if(e.target.id==='gate-reset'){de
 function cardIndex(e){const card=e.target.closest('.horse');return card?+card.dataset.i:-1}
 function leaveSample(){if(S.sample){S.sample=false;$('#sample-banner').hidden=true}}
 $('#horse-list').addEventListener('toggle',e=>{const c=e.target;if(!c.classList||!c.classList.contains('horse'))return;const i=+c.dataset.i;c.open?OPEN.add(i):OPEN.delete(i)},true);
+function onWork(e){
+  const el=e.target.closest('[data-wk]');const i=cardIndex(e);if(!el||i<0)return false;
+  const h=S.horses[i];if(!isObj(h.work))h.work=blankWork();
+  h.work[el.dataset.wk]=el.value;leaveSample();updHorseSummary(i);recalc();return true;
+}
 $('#horse-list').addEventListener('input',e=>{
+  if(onWork(e))return;
   const el=e.target.closest('[data-k]');const i=cardIndex(e);if(!el||i<0)return;
   if(el.dataset.k==='no')return;
   S.horses[i][el.dataset.k]=el.value;
   leaveSample();updHorseSummary(i);recalc();
 });
 $('#horse-list').addEventListener('change',e=>{
+  if(e.target.matches('select[data-wk]')){onWork(e);return}
   const i=cardIndex(e);if(i<0)return;const h=S.horses[i];
   if(e.target.matches('input[data-risk]')){
     const k=e.target.dataset.risk,s=new Set(riskList(h.risks));e.target.checked?s.add(k):s.delete(k);
@@ -1232,15 +1336,38 @@ function lenientParse(text){
 $('#io-export').addEventListener('click',()=>{
   const r=S.race;
   $('#io-text').value=JSON.stringify({name:r.name,venue:r.venue,surface:surfLabel(r.surface),distance:r.distance,layout:LAYOUT_LABEL[layoutInfo().key]||'',going:GOING[r.going],stage:STAGE[r.stage],pace:(r.pace===0||r.pace===1||r.pace===2)?PACE_LABEL[r.pace]:'自動',trackBias:r.trackBias||'',flowBias:r.flowBias||'',weights:Object.assign({},S.weights),gateRates:S.gateOv[gateKey()]||undefined,
-    horses:S.horses.map(h=>({no:h.no,name:h.name,jockey:h.jockey,sire:h.sire,damsire:h.damsire,ability:h.ability||'B',training:h.training||'',style:h.style||'',grade:h.grade||'',risks:riskList(h.risks),odds:parseOdds(h.odds),finish:toInt(h.finish)||null,scratched:!!h.scratched,flags:flagList(h.flags),comment:h.comment||''}))},null,2);
+    horses:S.horses.map(h=>({no:h.no,name:h.name,jockey:h.jockey,sire:h.sire,damsire:h.damsire,ability:h.ability||'B',training:h.training||'',style:h.style||'',grade:h.grade||'',risks:riskList(h.risks),odds:parseOdds(h.odds),finish:toInt(h.finish)||null,scratched:!!h.scratched,flags:flagList(h.flags),work:hasWork(h.work)?h.work:undefined,comment:h.comment||''}))},null,2);
   setMsg('今のレースを書き出しました。','ok');
 });
 $('#io-copy').addEventListener('click',()=>{const t=$('#io-text').value;if(!t){setMsg('コピーする内容がありません。','');return}copyText(t,'コピーしました。',$('#io-msg'))});
 const AI_PROMPT=`この出馬表を「蹄跡」のJSONにしてください。JSONだけを返してください。
 形式:
 {"name":"レース名","venue":"東京","surface":"芝 または ダート","distance":1800,"layout":"外回り/内回り/なし","going":"良/稍重/重/不良","stage":"開幕週/中盤/後半","trackBias":"内有利/やや内/フラット/やや外/外有利(わからなければ空)","flowBias":"前有利/フラット/差し有利(わからなければ空)",
-"horses":[{"no":1,"name":"馬名","jockey":"騎手","sire":"父","damsire":"母父","ability":"S/A/B/C/D(近走内容からの評価)","training":"S/A/B/C/D(調教評価。なければ空)","style":"逃げ/先行/差し/追込","grade":"G1連対/G1掲示板/重賞連対(なければ空)","risks":["休み明け","初距離","初輸送","キャリア浅"のうち当てはまるもの],"odds":5.4,"scratched":false,"comment":"調教・厩舎のメモ(不安要素は risks に入れる)"}]}`;
+"horses":[{"no":1,"name":"馬名","jockey":"騎手","sire":"父","damsire":"母父","ability":"S/A/B/C/D(近走内容からの評価)","training":"S/A/B/C/D(調教評価。なければ空)","style":"逃げ/先行/差し/追込","grade":"G1連対/G1掲示板/重賞連対(なければ空)","risks":["休み明け","初距離","初輸送","キャリア浅"のうち当てはまるもの],"odds":5.4,"scratched":false,"comment":"調教・厩舎のメモ(不安要素は risks に入れる)"}]}
+調教の画像もあれば、各馬に "work":{"course":"坂路/CW/南W/芝/ポリ/ダート","time":"全体時計(秒)","furlongs":"全体時計のハロン数","last1f":"ラスト1F(秒)","effort":"馬なり/強め/一杯","partner":"先着/同入/遅れ/単走","trend":"上昇/平行/下降"} を足してください(わからない項目は空)。`;
+const TRAIN_PROMPT=`この追い切り(調教)の画像を「蹄跡」のJSONにしてください。JSONだけを返してください。
+1頭につき最終追い切りを1本入れてください。読み取れない項目は空にし、推測で埋めないでください。"training" は入れないでください(蹄跡が時計から自動で評価します)。
+形式:
+{"horses":[{"no":1,"name":"馬名","work":{"course":"坂路/CW/南W/芝/ポリ/ダート","time":"全体時計の秒数(例: 坂路4F 52.3 なら 52.3、ウッド6F 1:21.5 なら 81.5)","furlongs":"全体時計のハロン数(4/5/6/7)","last1f":"ラスト1Fの秒数(例: 12.1)","effort":"馬なり/強め/一杯","partner":"併せ馬に 先着/同入/遅れ、併せなしなら 単走","trend":"前走時の追い切りと比べて 上昇/平行/下降(わからなければ空)"},"comment":"厩舎談話の要点(あれば一文で)"}]}`;
 $('#io-prompt').addEventListener('click',()=>copyText(AI_PROMPT,'AIへの依頼文をコピーしました。チャットに出馬表の画像と一緒に貼ってください。',$('#io-msg')));
+$('#io-train-prompt').addEventListener('click',()=>copyText(TRAIN_PROMPT,'調教の依頼文をコピーしました。チャットに調教タイムや厩舎談話の画像と一緒に貼ってください。',$('#io-msg')));
+/* 調教だけのJSONは、今のレースの馬に馬名(なければ馬番)で合わせて取り込む */
+function mergeTraining(list){
+  const hit=[],miss=[];
+  list.forEach(w=>{
+    const nm=norm(w.name),no=toInt(w.no??w.number??w.umaban??w['馬番']);
+    const h=nm?S.horses.find(x=>norm(x.name)===nm):(no>0?S.horses.find(x=>x.no===no):null);
+    if(!h){miss.push(String(w.name||no||'?'));return}
+    const wk=w.work??w['追い切り'];if(wk)h.work=normWork(wk);
+    const tr=up(w.training);if(TRAINING[tr]!=null)h.training=tr;
+    const c=String(w.comment??'').trim();if(c)h.comment=h.comment&&!h.comment.includes(c)?h.comment+' / '+c:c;
+    hit.push(h.no);
+  });
+  if(!hit.length){setMsg('調教のJSONの馬が、今のレースの出走馬と合いませんでした。馬名か馬番を確かめてください。','err');return}
+  leaveSample();OPEN.clear();renderHorses();recalc();
+  setMsg(`${hit.length}頭の調教を取り込みました(${hit.sort((a,b)=>a-b).join(',')}番)。`+(miss.length?` 出走馬に見つからなかった馬: ${miss.join('、')}。`:''),miss.length?'':'ok');
+  const box=$('#io-box');if(box)box.open=false;
+}
 $('#io-import').addEventListener('click',()=>{
   const pr=lenientParse($('#io-text').value);
   if(!('o' in pr)){setMsg(`JSONとして読み取れませんでした${pr.err?'('+pr.err+')':''}。括弧やカンマの抜けがないか確認してください。`,'err');return}
@@ -1248,6 +1375,10 @@ $('#io-import').addEventListener('click',()=>{
   if(!isObj(o)){setMsg('JSONの中身が出馬表の形になっていません。{ } で囲まれた形で貼り付けてください。','err');return}
   if(isObj(o.race)&&!o.venue)o=Object.assign({},o.race,{horses:o.horses,weights:o.weights,gateRates:o.gateRates});
   const venue=VENUES.find(v=>String(o.venue||'').includes(v));
+  if(!venue&&Array.isArray(o.horses)&&S.horses.length){
+    const wl=o.horses.filter(isObj);
+    if(wl.length&&wl.some(h=>h.work||h['追い切り']||TRAINING[up(h.training)]!=null)){mergeTraining(wl);return}
+  }
   if(!venue){setMsg(o._arr?'出走馬の一覧だけで、競馬場などのレース情報がありません。{"venue":"東京", … ,"horses":[ … ]} の形にしてください。':'競馬場名が読み取れませんでした。"venue":"東京" のように入れてください。','err');return}
   const rawH=Array.isArray(o.horses)?o.horses.filter(h=>h&&(typeof h==='object'&&!Array.isArray(h)||typeof h==='string')):[];
   if(!rawH.length){setMsg('"horses" に出走馬の一覧が見つかりませんでした。','err');return}
